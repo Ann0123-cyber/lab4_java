@@ -20,21 +20,14 @@ public final class CompletableFutureScoringEngine implements FinancialScoringEng
     /** Default number of platform threads in the pool, the same as for {@link ThreadPoolScoringEngine}. */
     public static final int DEFAULT_POOL_SIZE = ThreadPoolScoringEngine.DEFAULT_POOL_SIZE;
 
+    private static final String THREAD_NAME_PREFIX = "scoring-cf-";
+
     private final List<CreditAgency> agencies;
     private final ThreadPoolExecutor executor;
 
     /** Creates an engine with the default simulated agencies and {@value #DEFAULT_POOL_SIZE} threads. */
     public CompletableFutureScoringEngine() {
         this(SimulatedCreditAgency.defaultAgencies(), DEFAULT_POOL_SIZE);
-    }
-
-    /**
-     * Creates an engine with the default simulated agencies.
-     *
-     * @param poolSize number of platform threads in the pool
-     */
-    public CompletableFutureScoringEngine(int poolSize) {
-        this(SimulatedCreditAgency.defaultAgencies(), poolSize);
     }
 
     /**
@@ -55,7 +48,7 @@ public final class CompletableFutureScoringEngine implements FinancialScoringEng
      */
     public CompletableFutureScoringEngine(List<CreditAgency> agencies, int poolSize) {
         this.agencies = ScoringPolicy.requireAgencies(agencies);
-        this.executor = ThreadPoolScoringEngine.newFixedPool(poolSize, "scoring-cf-");
+        this.executor = ThreadPoolScoringEngine.newFixedPool(poolSize, THREAD_NAME_PREFIX);
     }
 
     @Override
@@ -79,7 +72,10 @@ public final class CompletableFutureScoringEngine implements FinancialScoringEng
                 .join();
     }
 
-    /** Stops accepting requests and waits for running agency calls to finish. */
+    /**
+     * Stops accepting requests and waits for running agency calls to finish.
+     * Call it only after all in-flight evaluations have returned.
+     */
     @Override
     public void close() {
         ThreadPoolScoringEngine.shutdownGracefully(executor);
@@ -95,6 +91,7 @@ public final class CompletableFutureScoringEngine implements FinancialScoringEng
             callStart.complete(null);
             return agency.assess(request);
         }, executor);
+        // Arm the timeout only when a pool thread starts the call, so queueing is not counted.
         callStart.thenRun(() -> call.orTimeout(ScoringPolicy.AGENCY_TIMEOUT_MS, TimeUnit.MILLISECONDS));
         return call;
     }

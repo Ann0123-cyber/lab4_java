@@ -18,6 +18,9 @@ import java.util.concurrent.TimeoutException;
  */
 public final class VirtualThreadScoringEngine implements FinancialScoringEngine {
 
+    private static final long AGENCY_TIMEOUT_NANOS =
+            TimeUnit.MILLISECONDS.toNanos(ScoringPolicy.AGENCY_TIMEOUT_MS);
+
     private final List<CreditAgency> agencies;
 
     /** Creates an engine with the default simulated agencies. */
@@ -45,7 +48,7 @@ public final class VirtualThreadScoringEngine implements FinancialScoringEngine 
             for (CreditAgency agency : agencies) {
                 calls.add(executor.submit(() -> agency.assess(request)));
             }
-            long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(ScoringPolicy.AGENCY_TIMEOUT_MS);
+            long deadline = System.nanoTime() + AGENCY_TIMEOUT_NANOS;
             // Unfinished calls are cancelled inside the try block: the executor's close() waits for them.
             try {
                 List<RiskScore> scores = new ArrayList<>(calls.size());

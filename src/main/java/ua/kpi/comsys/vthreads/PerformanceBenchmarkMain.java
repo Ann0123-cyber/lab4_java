@@ -32,7 +32,11 @@ public final class PerformanceBenchmarkMain {
     private static final long HEAP_SAMPLE_INTERVAL_MS = 50;
     private static final long BYTES_PER_MB = 1024 * 1024;
     private static final long TAX_ID_BOUND = 10_000_000_000L;
+    private static final String TAX_ID_FORMAT = "%010d";
     private static final int AMOUNT_SCALE = 2;
+    private static final int MIN_REQUESTS = 1;
+    private static final int MIN_WARMUP = 0;
+    private static final int MIN_POOL_SIZE = 1;
     private static final long MIN_AMOUNT_CENTS = CreditRequestValidator.MIN_AMOUNT.movePointRight(AMOUNT_SCALE)
             .longValueExact();
     private static final long MAX_AMOUNT_CENTS = CreditRequestValidator.MAX_AMOUNT.movePointRight(AMOUNT_SCALE)
@@ -51,7 +55,7 @@ public final class PerformanceBenchmarkMain {
             + "[--pool-size=N] [--only=threadpool|cf|virtual]";
 
     private static final String ROW_FORMAT =
-            "%-24s | %9s | %8s | %5s | %5s | %5s | %12s | %8s | %13s | %8s | %8s | %11s | %12s%n";
+            "%-24s | %9s | %8s | %5s | %5s | %5s | %12s | %11s | %10s | %13s | %8s | %8s | %11s | %12s%n";
 
     private static final ThreadMXBean THREADS = ManagementFactory.getThreadMXBean();
 
@@ -74,9 +78,10 @@ public final class PerformanceBenchmarkMain {
         List<String> approaches;
         try {
             options = parseOptions(args);
-            requests = positiveInt(options, OPT_REQUESTS, DEFAULT_REQUESTS, 1);
-            warmup = positiveInt(options, OPT_WARMUP, DEFAULT_WARMUP, 0);
-            poolSize = positiveInt(options, OPT_POOL_SIZE, ThreadPoolScoringEngine.DEFAULT_POOL_SIZE, 1);
+            requests = intAtLeast(options, OPT_REQUESTS, DEFAULT_REQUESTS, MIN_REQUESTS);
+            warmup = intAtLeast(options, OPT_WARMUP, DEFAULT_WARMUP, MIN_WARMUP);
+            poolSize = intAtLeast(options, OPT_POOL_SIZE,
+                    ThreadPoolScoringEngine.DEFAULT_POOL_SIZE, MIN_POOL_SIZE);
             approaches = selectApproaches(options.get(OPT_ONLY));
         } catch (IllegalArgumentException e) {
             System.err.println("Error: " + e.getMessage());
@@ -110,7 +115,7 @@ public final class PerformanceBenchmarkMain {
         return options;
     }
 
-    private static int positiveInt(Map<String, String> options, String name, int defaultValue, int minimum) {
+    private static int intAtLeast(Map<String, String> options, String name, int defaultValue, int minimum) {
         String value = options.get(name);
         if (value == null) {
             return defaultValue;
@@ -158,7 +163,11 @@ public final class PerformanceBenchmarkMain {
         };
     }
 
-    /** Wraps an agency so that blacklisted responses can be told apart from conservative rejections. */
+    /**
+     * Wraps an agency so that blacklisted responses can be told apart from conservative rejections.
+     * The split is approximate: a blacklisted response in a request that was also rejected
+     * conservatively is counted as a blacklist rejection.
+     */
     private static CreditAgency countingBlacklist(CreditAgency delegate) {
         return new CreditAgency() {
             @Override
@@ -190,7 +199,8 @@ public final class PerformanceBenchmarkMain {
             collectGarbage();
             THREADS.resetPeakThreadCount();
             BLACKLISTED_RESPONSES.reset();
-            AtomicLong peakHeapMb = new AtomicLong(usedHeapMb());
+            long heapBeforeMb = usedHeapMb();
+            AtomicLong peakHeapMb = new AtomicLong(heapBeforeMb);
             AtomicBoolean sampling = new AtomicBoolean(true);
             Thread sampler = startHeapSampler(peakHeapMb, sampling);
 
@@ -219,7 +229,7 @@ public final class PerformanceBenchmarkMain {
             }
             long blacklisted = Math.min(BLACKLISTED_RESPONSES.sum(), zeroScore);
             return new BenchmarkResult(displayName(approach, poolSize), requests, totalMs,
-                    LatencyStats.fromNanos(latencies), peakThreads, heapAfterMb, peakHeapMb.get(),
+                    LatencyStats.fromNanos(latencies), peakThreads, heapBeforeMb, heapAfterMb, peakHeapMb.get(),
                     approved, rejected, blacklisted, zeroScore - blacklisted);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -264,9 +274,11 @@ public final class PerformanceBenchmarkMain {
         ThreadLocalRandom random = ThreadLocalRandom.current();
         List<CreditRequest> requests = new ArrayList<>(count);
         for (int i = 0; i < count; i++) {
-            String taxId = String.format(Locale.ROOT, "%010d", random.nextLong(TAX_ID_BOUND));
-            BigDecimal amount = BigDecimal.valueOf(random.nextLong(MIN_AMOUNT_CENTS, MAX_AMOUNT_CENTS + 1), AMOUNT_SCALE);
-            int term = random.nextInt(CreditRequestValidator.MIN_TERM_MONTHS, CreditRequestValidator.MAX_TERM_MONTHS + 1);
+            String taxId = String.format(Locale.ROOT, TAX_ID_FORMAT, random.nextLong(TAX_ID_BOUND));
+            long amountCents = random.nextLong(MIN_AMOUNT_CENTS, MAX_AMOUNT_CENTS + 1);
+            BigDecimal amount = BigDecimal.valueOf(amountCents, AMOUNT_SCALE);
+            int term = random.nextInt(CreditRequestValidator.MIN_TERM_MONTHS,
+                    CreditRequestValidator.MAX_TERM_MONTHS + 1);
             requests.add(new CreditRequest(taxId, amount, term));
         }
         return requests;
@@ -316,14 +328,14 @@ public final class PerformanceBenchmarkMain {
     private static void printResults(List<BenchmarkResult> results) {
         System.out.println();
         System.out.printf(ROW_FORMAT, "Approach", "Total, ms", "ops/sec", "p50", "p95", "p99", "Peak threads",
-                "Heap, MB", "Peak heap, MB", "Approved", "Rejected", "Blacklisted", "Conservative");
+                "Heap before", "Heap, MB", "Peak heap, MB", "Approved", "Rejected", "Blacklisted", "Conservative");
         for (BenchmarkResult result : results) {
             LatencyStats latency = result.latency();
             System.out.printf(ROW_FORMAT, result.approach(), result.totalMs(),
                     String.format(Locale.ROOT, "%.2f", result.throughput()),
                     latency.p50Ms(), latency.p95Ms(), latency.p99Ms(), result.peakPlatformThreads(),
-                    result.heapAfterMb(), result.peakHeapMb(), result.approved(), result.rejected(),
-                    result.blacklisted(), result.conservative());
+                    result.heapBeforeMb(), result.heapAfterMb(), result.peakHeapMb(),
+                    result.approved(), result.rejected(), result.blacklisted(), result.conservative());
         }
         System.out.println();
         System.out.println("Latencies are client-side, in milliseconds. Peak threads counts live platform threads,"

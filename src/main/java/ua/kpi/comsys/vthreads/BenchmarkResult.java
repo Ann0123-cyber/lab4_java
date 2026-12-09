@@ -8,6 +8,7 @@ package ua.kpi.comsys.vthreads;
  * @param totalMs              wall-clock duration of the execution phase
  * @param latency              client-side latency percentiles
  * @param peakPlatformThreads  peak number of live platform threads
+ * @param heapBeforeMb         used heap right before the execution phase
  * @param heapAfterMb          used heap right after the execution phase
  * @param peakHeapMb           maximum used heap observed by the sampler
  * @param approved             number of approved requests
@@ -16,7 +17,7 @@ package ua.kpi.comsys.vthreads;
  * @param conservative         number of conservative rejections caused by agency failures or timeouts
  */
 public record BenchmarkResult(String approach, int requests, long totalMs, LatencyStats latency,
-                              int peakPlatformThreads, long heapAfterMb, long peakHeapMb,
+                              int peakPlatformThreads, long heapBeforeMb, long heapAfterMb, long peakHeapMb,
                               long approved, long rejected, long blacklisted, long conservative) {
 
     private static final double MILLIS_PER_SECOND = 1_000.0;

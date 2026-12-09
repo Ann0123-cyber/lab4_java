@@ -25,6 +25,9 @@ public final class ThreadPoolScoringEngine implements FinancialScoringEngine, Au
     public static final int DEFAULT_POOL_SIZE = 200;
 
     private static final long SHUTDOWN_TIMEOUT_SECONDS = 5;
+    private static final long AGENCY_TIMEOUT_NANOS =
+            TimeUnit.MILLISECONDS.toNanos(ScoringPolicy.AGENCY_TIMEOUT_MS);
+    private static final String THREAD_NAME_PREFIX = "scoring-pool-";
 
     private final List<CreditAgency> agencies;
     private final ThreadPoolExecutor executor;
@@ -32,15 +35,6 @@ public final class ThreadPoolScoringEngine implements FinancialScoringEngine, Au
     /** Creates an engine with the default simulated agencies and {@value #DEFAULT_POOL_SIZE} threads. */
     public ThreadPoolScoringEngine() {
         this(SimulatedCreditAgency.defaultAgencies(), DEFAULT_POOL_SIZE);
-    }
-
-    /**
-     * Creates an engine with the default simulated agencies.
-     *
-     * @param poolSize number of platform threads in the pool
-     */
-    public ThreadPoolScoringEngine(int poolSize) {
-        this(SimulatedCreditAgency.defaultAgencies(), poolSize);
     }
 
     /**
@@ -61,7 +55,7 @@ public final class ThreadPoolScoringEngine implements FinancialScoringEngine, Au
      */
     public ThreadPoolScoringEngine(List<CreditAgency> agencies, int poolSize) {
         this.agencies = ScoringPolicy.requireAgencies(agencies);
-        this.executor = newFixedPool(poolSize, "scoring-pool-");
+        this.executor = newFixedPool(poolSize, THREAD_NAME_PREFIX);
     }
 
     @Override
@@ -83,7 +77,7 @@ public final class ThreadPoolScoringEngine implements FinancialScoringEngine, Au
         try {
             List<RiskScore> scores = new ArrayList<>(calls.size());
             for (int i = 0; i < calls.size(); i++) {
-                long deadline = callStarts.get(i).get() + TimeUnit.MILLISECONDS.toNanos(ScoringPolicy.AGENCY_TIMEOUT_MS);
+                long deadline = callStarts.get(i).get() + AGENCY_TIMEOUT_NANOS;
                 scores.add(calls.get(i).get(deadline - System.nanoTime(), TimeUnit.NANOSECONDS));
             }
             return ScoringPolicy.verdict(request, scores, startNanos);
@@ -97,7 +91,10 @@ public final class ThreadPoolScoringEngine implements FinancialScoringEngine, Au
         }
     }
 
-    /** Stops accepting requests and waits for running agency calls to finish. */
+    /**
+     * Stops accepting requests and waits for running agency calls to finish.
+     * Call it only after all in-flight evaluations have returned.
+     */
     @Override
     public void close() {
         shutdownGracefully(executor);

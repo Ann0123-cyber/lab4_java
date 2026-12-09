@@ -54,7 +54,7 @@ class LatencyStatsTest {
     @Test
     void computesThroughput() {
         BenchmarkResult result = new BenchmarkResult("test", 10_000, 2_000, new LatencyStats(1, 2, 3),
-                10, 20, 30, 1, 2, 3, 4);
+                10, 5, 20, 30, 1, 2, 3, 4);
 
         assertEquals(5_000.0, result.throughput(), 1e-9);
     }
